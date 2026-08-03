@@ -1,0 +1,31 @@
+# Visual Studio
+.vs/
+*.user
+*.suo
+
+# Build
+bin/
+obj/
+
+ffmpeg.exe
+yt-dlp.exe
+
+# Publish
+publish/
+
+# Logs
+*.log
+
+# Temporary
+*.tmp
+*.cache
+
+# VS Code
+.vscode/
+
+# Rider
+.idea/
+
+# OS
+Thumbs.db
+.DS_Store
