@@ -58,6 +58,10 @@ namespace SubtitleGeneratorWinForms
         private string pendingApiKey = null;
         private HashSet<string> exhaustedModels = new(StringComparer.OrdinalIgnoreCase);
 
+        // Cache danh sách model Gemini (tránh gọi API mỗi lần mở app)
+        private static string ModelsCachePath =>
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "gemini_models_cache.json");
+
         public MainForm()
         {
             InitializeComponentUI();
@@ -83,11 +87,15 @@ namespace SubtitleGeneratorWinForms
             ApplyRecommendedWhisperModel();
             if (!string.IsNullOrEmpty(loadedApiKey))
             {
-                await FetchModelsAsync();
+                // Ưu tiên load từ cache; chỉ gọi API khi chưa có file cache
+                if (!TryLoadModelsFromCache())
+                {
+                    await FetchModelsAsync();
+                }
             }
             else
             {
-                Log("[CẢNH BÁO]: Chưa tìm thấy GEMINI_API_KEY trong file .env!");
+                Log("[CẢNH BÁO]: Chưa tìm thấy API_KEY trong file .env!");
             }
         }
 
@@ -313,6 +321,122 @@ namespace SubtitleGeneratorWinForms
             Log($"-> [GỢI Ý TỐI ƯU]: Đã chọn model '{recommended}' (Phát hiện: {deviceType} | Ngôn ngữ: '{lang}').");
         }
 
+        /// <summary>
+        /// Thử load danh sách model từ file cache. Trả về true nếu load thành công.
+        /// </summary>
+        private bool TryLoadModelsFromCache()
+        {
+            try
+            {
+                if (!File.Exists(ModelsCachePath))
+                    return false;
+
+                string json = File.ReadAllText(ModelsCachePath);
+                var models = JsonSerializer.Deserialize<List<string>>(json);
+                if (models == null || models.Count == 0)
+                    return false;
+
+                cboModels.Items.Clear();
+                exhaustedModels.Clear();
+                foreach (var m in models)
+                {
+                    if (!string.IsNullOrWhiteSpace(m))
+                        cboModels.Items.Add(m.Trim());
+                }
+
+                if (cboModels.Items.Count == 0)
+                    return false;
+
+                SelectDefaultModel();              
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log($"[CẢNH BÁO]: Không đọc được cache model: {ex.Message}. Sẽ tải mới từ API.");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Lưu danh sách model hợp lệ vào file cache.
+        /// </summary>
+        private void SaveModelsToCache(IEnumerable<string> models)
+        {
+            try
+            {
+                var list = models
+                    .Where(m => !string.IsNullOrWhiteSpace(m))
+                    .Select(m => m.Trim())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                string json = JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true });
+                File.WriteAllText(ModelsCachePath, json);                
+            }
+            catch (Exception ex)
+            {
+                Log($"[CẢNH BÁO]: Không lưu được cache model: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Xóa một model khỏi file cache (khi hết quota / limited).
+        /// </summary>
+        private void RemoveModelFromCache(string modelName)
+        {
+            try
+            {
+                if (!File.Exists(ModelsCachePath))
+                    return;
+
+                string json = File.ReadAllText(ModelsCachePath);
+                var models = JsonSerializer.Deserialize<List<string>>(json) ?? new List<string>();
+                int removed = models.RemoveAll(m =>
+                    string.Equals(m?.Trim(), modelName?.Trim(), StringComparison.OrdinalIgnoreCase));
+
+                if (removed > 0)
+                {
+                    string newJson = JsonSerializer.Serialize(models, new JsonSerializerOptions { WriteIndented = true });
+                    File.WriteAllText(ModelsCachePath, newJson);
+                    Log($"-> Đã xóa '{modelName}' khỏi file cache model.");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log($"[CẢNH BÁO]: Không cập nhật được cache khi loại model: {ex.Message}");
+            }
+        }
+
+        private void SelectDefaultModel()
+        {
+            if (cboModels.Items.Count == 0) return;
+
+            int defaultIndex = -1;
+            for (int i = 0; i < cboModels.Items.Count; i++)
+            {
+                string name = cboModels.Items[i]?.ToString() ?? "";
+                if (name.Contains("2.5-flash-lite", StringComparison.OrdinalIgnoreCase))
+                {
+                    defaultIndex = i;
+                    break;
+                }
+            }
+            if (defaultIndex < 0)
+            {
+                for (int i = 0; i < cboModels.Items.Count; i++)
+                {
+                    string name = cboModels.Items[i]?.ToString() ?? "";
+                    if (name.Contains("2.5-flash", StringComparison.OrdinalIgnoreCase))
+                    {
+                        defaultIndex = i;
+                        break;
+                    }
+                }
+            }
+            if (defaultIndex < 0) defaultIndex = 0;
+            cboModels.SelectedIndex = defaultIndex;
+        }
+
         private async Task FetchModelsAsync()
         {
             if (string.IsNullOrEmpty(loadedApiKey))
@@ -393,12 +517,9 @@ namespace SubtitleGeneratorWinForms
 
                 if (validModels.Count > 0)
                 {
-                    int defaultIndex = validModels.FindIndex(m => m.Contains("2.5-flash-lite"));
-                    if (defaultIndex < 0) defaultIndex = validModels.FindIndex(m => m.Contains("2.5-flash"));
-                    if (defaultIndex < 0) defaultIndex = 0;
-
-                    cboModels.SelectedIndex = defaultIndex;
+                    SelectDefaultModel();
                     Log($"-> ĐÃ LỌC THÀNH CÔNG: Tìm thấy {validModels.Count} Model HOẠT ĐỘNG KHẢ DỤNG!");
+                    SaveModelsToCache(validModels);
                 }
                 else
                 {
@@ -474,7 +595,7 @@ namespace SubtitleGeneratorWinForms
         {
             if (string.IsNullOrEmpty(loadedApiKey))
             {
-                MessageBox.Show("Không tìm thấy GEMINI_API_KEY trong file .env!", "Lỗi API Key", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("Không tìm thấy API_KEY trong file .env!", "Lỗi API Key", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 
@@ -587,8 +708,8 @@ namespace SubtitleGeneratorWinForms
                 Directory.CreateDirectory(inputDir);
                 convertedAudioPath = Path.Combine(inputDir, $"convert_{DateTime.Now:yyyyMMdd_HHmmss}.wav");
 
-                SetIndeterminate("Đang chuẩn hoá audio (ffmpeg)...");
-                Log("Đang chuẩn hoá audio (16kHz, mono, WAV) bằng ffmpeg...");
+                SetIndeterminate("Đang chuẩn hoá audio (16kHZ)...");
+                Log("Đang chuẩn hoá audio...");
                 await ConvertToWavAsync(audioFilePath, ffmpegPath, convertedAudioPath);
 
                 // Xóa file gốc tạm của YouTube (nếu có) trước khi gán path mới
@@ -645,7 +766,7 @@ namespace SubtitleGeneratorWinForms
 
                 // 2. Bắt đầu dịch (có hỗ trợ pause/resume)
                 string selectedModel = cboModels.SelectedItem?.ToString() ?? "gemini-2.5-flash";
-                Log($"[BẮT ĐẦU DỊCH CHUNK] Đang gửi dữ liệu sang Gemini [{selectedModel}]...");
+                Log($"[BẮT ĐẦU DỊCH] Đang gửi dữ liệu sang AI [{selectedModel}]...");
 
                 if (File.Exists(translateOutputFile)) File.Delete(translateOutputFile);
 
@@ -772,11 +893,11 @@ namespace SubtitleGeneratorWinForms
             {
                 if (isPausedForQuota) break;
 
-                Log($"-> Đang dịch Chunk [{i + 1}/{totalChunks}] ({chunks[i].Count} câu)...");
+                Log($"-> Đang dịch [{i + 1}/{totalChunks}] (khoảng {chunks[i].Count} câu)...");
 
                 int basePercent = isResume ? 70 : 65;
                 int chunkPercent = basePercent + (int)((i + 1) / (double)totalChunks * (98 - basePercent));
-                SetProgress(chunkPercent, $"Đang dịch chunk {i + 1}/{totalChunks}");
+                SetProgress(chunkPercent, $"Đang dịch {i + 1}/{totalChunks}");
 
                 var (success, translatedChunkSrt, isQuotaError) = await TranslateChunkWithRetryAsync(
                     chunks[i],
@@ -841,7 +962,7 @@ namespace SubtitleGeneratorWinForms
         }
 
         /// <summary>
-        /// Loại model đã hết quota khỏi ComboBox và đánh dấu.
+        /// Loại model đã hết quota khỏi ComboBox, đánh dấu và xóa khỏi file cache.
         /// </summary>
         private void RemoveExhaustedModel(string modelName)
         {
@@ -859,6 +980,9 @@ namespace SubtitleGeneratorWinForms
                 cboModels.Items.RemoveAt(idx);
                 Log($"-> Đã loại model '{modelName}' khỏi danh sách chọn.");
             }
+
+            // Đồng bộ xóa khỏi file cache để lần mở sau không còn model hết quota
+            RemoveModelFromCache(modelName);
 
             // Tự chọn model còn lại nếu có
             if (cboModels.Items.Count > 0)
@@ -1084,7 +1208,7 @@ namespace SubtitleGeneratorWinForms
             string cleanKey = (apiKey ?? "").Trim();
             if (string.IsNullOrEmpty(cleanKey))
             {
-                Log("[LỖI GEMINI API]: GEMINI_API_KEY bị rỗng hoặc chưa được tải từ file .env!");
+                Log("[LỖI API]: API_KEY bị rỗng hoặc chưa được tải từ file .env!");
                 return rawSrt;
             }
 
@@ -1093,7 +1217,7 @@ namespace SubtitleGeneratorWinForms
 
             if (!Uri.TryCreate(urlString, UriKind.Absolute, out Uri requestUri))
             {
-                Log($"[LỖI GEMINI API]: Chuỗi URL không hợp lệ!");
+                Log($"[LỖI API]: Chuỗi URL không hợp lệ!");
                 return rawSrt;
             }
 
@@ -1131,7 +1255,7 @@ namespace SubtitleGeneratorWinForms
 
             if (!response.IsSuccessStatusCode)
             {
-                Log($"[LỖI GEMINI API ({response.StatusCode})]: {jsonResponse}");
+                Log($"[LỖI API ({response.StatusCode})]: {jsonResponse}");
                 return rawSrt;
             }
 
