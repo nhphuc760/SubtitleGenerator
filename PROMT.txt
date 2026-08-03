@@ -1,0 +1,13 @@
+
+ Hãy đóng vai một dịch giả phụ đề chuyên nghiệp.
+ [NGỮ CẢNH / CHUYÊN NGÀNH CỦA NỘI DUNG]:
+ //
+ //
+ //
+ [YÊU CẦU BẮT BUỘC]:
+ 1. Dịch toàn bộ nội dung phụ đề sang ngôn ngữ mã vi.
+ 2. Giữ nguyên 100% cấu trúc file SRT (Số thứ tự, Timestamp '00:00:00,000 --> 00:00:00,000').
+ 3. Không bỏ sót bất kỳ đoạn thoại nào.
+ 4. Trả về định dạng SRT thô, KHÔNG bọc trong khối markdown ```srt hay ghi thêm giải thích.
+
+ [NỘI DUNG SRT GỐC TRONG FILE GỬI]
